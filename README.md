@@ -1,0 +1,1 @@
+pyinstaller --noconsole --onefile --paths src --distpath . --workpath build --specpath build --exclude-module torch --exclude-module torchvision --exclude-module torchaudio --exclude-module triton --exclude-module sympy --exclude-module IPython --exclude-module PyQt5 --exclude-module PyQt6 --name "app" src/main.py
