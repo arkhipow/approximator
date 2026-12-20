@@ -14,6 +14,14 @@ class IVDataset:
     def ln_I(self) -> np.ndarray:
         return np.log(self.I)
 
+    @property
+    def x_default(self) -> np.ndarray:
+        return self.U
+
+    @property
+    def y_default(self) -> np.ndarray:
+        return self.ln_I
+
 
 @dataclass
 class ModelParameter:

@@ -12,10 +12,10 @@ class GlobalFitter:
         if not datasets:
             return float("nan")
 
-        y_true = np.concatenate([d.ln_I for d in datasets])
-        y_pred = np.concatenate([parser.evaluate(d.U, d.T, L, params) for d in datasets])
+        y_true = np.concatenate([parser.evaluate_y(d.U, d.I, d.T, L) for d in datasets])
+        y_pred = np.concatenate([parser.evaluate(d.U, d.I, d.T, L, params) for d in datasets])
 
-        if np.any(~np.isfinite(y_pred)):
+        if np.any(~np.isfinite(y_pred)) or np.any(~np.isfinite(y_true)):
             return float("nan")
 
         ss_res = np.sum((y_true - y_pred) ** 2)
@@ -51,12 +51,23 @@ class GlobalFitter:
 
             res = []
             for d in datasets:
-                pred = parser.evaluate(d.U, d.T, L, curr_dict)
-                diff = d.ln_I - pred
+                y_target = parser.evaluate_y(d.U, d.I, d.T, L)
+                pred = parser.evaluate(d.U, d.I, d.T, L, curr_dict)
+                diff = y_target - pred
                 res.append(np.where(np.isfinite(diff), diff, 1e6))
             return np.concatenate(res)
 
-        opt = least_squares(residuals, p0, bounds=(lb, ub), method="trf")
+        opt = least_squares(
+            residuals,
+            p0,
+            bounds=(lb, ub),
+            method="trf",
+            x_scale="jac",
+            ftol=1e-10,
+            xtol=1e-10,
+            gtol=1e-10,
+            max_nfev=2000,
+        )
 
         final_dict = base_dict.copy()
         for name, val in zip(free_names, opt.x):

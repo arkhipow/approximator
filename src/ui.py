@@ -103,15 +103,13 @@ class ParameterCard(ttk.LabelFrame):
 class FormulaPreview(ttk.Frame):
     def __init__(self, master):
         super().__init__(master)
-        self.fig, self.ax = plt.subplots(figsize=(8.0, 0.8), dpi=90)
+        self.fig = plt.Figure(figsize=(8.0, 0.8), dpi=90)
         self.fig.patch.set_facecolor("#ffffff")
-        self.ax.set_facecolor("#ffffff")
-        self.ax.axis("off")
 
-        self.text_obj = self.ax.text(
+        self.text_obj = self.fig.text(
             0.5, 0.5, "",
             ha="center", va="center",
-            fontsize=15, color="#1a237e",
+            fontsize=13, color="#1a237e",
         )
 
         self.canvas = FigureCanvasTkAgg(self.fig, master=self)
@@ -127,10 +125,42 @@ class FormulaPreview(ttk.Frame):
         self.canvas.draw_idle()
 
 
-
 class PlotCanvas(ttk.Frame):
-    def __init__(self, master):
+    def __init__(self, master, on_scale_change: Callable[[str, str], None] = None):
         super().__init__(master)
+        self.on_scale_change = on_scale_change
+        self.xscale = "linear"
+        self.yscale = "linear"
+        self.xlabel = "U"
+        self.ylabel = "ln(I)"
+
+        scale_bar = ttk.Frame(self)
+        scale_bar.pack(fill=tk.X, pady=(0, 4))
+
+        ttk.Label(scale_bar, text="X scale:").pack(side=tk.LEFT)
+        self.xscale_var = tk.StringVar(value="linear")
+        xscale_cb = ttk.Combobox(
+            scale_bar,
+            textvariable=self.xscale_var,
+            values=["linear", "log"],
+            state="readonly",
+            width=8,
+        )
+        xscale_cb.pack(side=tk.LEFT, padx=(4, 12))
+        xscale_cb.bind("<<ComboboxSelected>>", self._handle_scale_ui)
+
+        ttk.Label(scale_bar, text="Y scale:").pack(side=tk.LEFT)
+        self.yscale_var = tk.StringVar(value="linear")
+        yscale_cb = ttk.Combobox(
+            scale_bar,
+            textvariable=self.yscale_var,
+            values=["linear", "log"],
+            state="readonly",
+            width=8,
+        )
+        yscale_cb.pack(side=tk.LEFT, padx=(4, 0))
+        yscale_cb.bind("<<ComboboxSelected>>", self._handle_scale_ui)
+
         self.fig, self.ax = plt.subplots(figsize=(8, 4.5), dpi=90)
         self.fig.subplots_adjust(left=0.08, right=0.97, top=0.92, bottom=0.12)
         self.fit_lines = []
@@ -140,26 +170,51 @@ class PlotCanvas(ttk.Frame):
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
         NavigationToolbar2Tk(self.canvas, self).update()
 
-        self._setup_axes("Load CSV files with I-V data")
+        self._setup_axes("Load CSV files with data", self.xlabel, self.ylabel)
         self.canvas.mpl_connect("draw_event", self._on_draw)
+
+    def _handle_scale_ui(self, event=None):
+        self.xscale = self.xscale_var.get()
+        self.yscale = self.yscale_var.get()
+        if self.on_scale_change:
+            self.on_scale_change(self.xscale, self.yscale)
 
     def _on_draw(self, event):
         if self.fit_lines:
             self.bg_cache = self.fig.canvas.copy_from_bbox(self.ax.bbox)
 
-    def _setup_axes(self, title: str):
+    def _setup_axes(self, title: str, xlabel: str = "U", ylabel: str = "ln(I)"):
+        self.xlabel = xlabel
+        self.ylabel = ylabel
         self.ax.clear()
-        self.ax.set_xlabel("Voltage U (V)", fontsize=10)
-        self.ax.set_ylabel("ln(I)", fontsize=10)
+        self.ax.set_xlabel(xlabel, fontsize=10)
+        self.ax.set_ylabel(ylabel, fontsize=10)
+        try:
+            self.ax.set_xscale(self.xscale)
+        except Exception:
+            self.ax.set_xscale("linear")
+        try:
+            self.ax.set_yscale(self.yscale)
+        except Exception:
+            self.ax.set_yscale("linear")
         self.ax.grid(True, linestyle=":", alpha=0.7)
         self.ax.set_title(title, fontsize=11, pad=8)
 
-    def plot_all(self, datasets: List[IVDataset], predictions: List[np.ndarray], title_latex: str = ""):
-        title = f"Model: ${title_latex}$" if title_latex else "Global I-V Fit"
+    def plot_all(
+        self,
+        datasets: List[IVDataset],
+        xs_list: List[np.ndarray],
+        ys_list: List[np.ndarray],
+        predictions: List[np.ndarray],
+        title_latex: str = "",
+        xlabel: str = "U",
+        ylabel: str = "ln(I)",
+    ):
+        title = f"Model: ${title_latex}$" if title_latex else "Global Fit"
         try:
-            self._setup_axes(title)
+            self._setup_axes(title, xlabel, ylabel)
         except Exception:
-            self._setup_axes("Global I-V Fit")
+            self._setup_axes("Global Fit", xlabel, ylabel)
 
         self.fit_lines.clear()
         self.bg_cache = None
@@ -169,15 +224,15 @@ class PlotCanvas(ttk.Frame):
             return
 
         colors = plt.cm.viridis(np.linspace(0, 0.9, len(datasets)))
-        for idx, (d, y_pred) in enumerate(zip(datasets, predictions)):
+        for idx, (d, x_val, y_val, y_pred) in enumerate(zip(datasets, xs_list, ys_list, predictions)):
             self.ax.scatter(
-                d.U, d.ln_I,
+                x_val, y_val,
                 color=colors[idx],
                 label=f"Exp. T = {d.T} K",
                 s=24,
             )
             line, = self.ax.plot(
-                d.U, y_pred,
+                x_val, y_pred,
                 color=colors[idx],
                 linestyle="--",
                 linewidth=2,
@@ -205,6 +260,7 @@ class PlotCanvas(ttk.Frame):
             self.ax.draw_artist(line)
         self.fig.canvas.blit(self.ax.bbox)
         self.fig.canvas.flush_events()
+
 
 class MainWindow:
     def __init__(self, root: tk.Tk):
@@ -243,7 +299,10 @@ class MainWindow:
 
         self._build_formula_section(left_container)
 
-        self.plot_canvas = PlotCanvas(left_container)
+        self.plot_canvas = PlotCanvas(
+            left_container,
+            on_scale_change=lambda xs, ys: self.redraw_plot(),
+        )
         self.plot_canvas.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
         right_container = ttk.Frame(main_pane, width=290)
@@ -274,8 +333,34 @@ class MainWindow:
         self._build_fit_section()
 
     def _build_formula_section(self, parent):
-        box = ttk.LabelFrame(parent, text="Model Formula for ln(I)", padding=6)
+        box = ttk.LabelFrame(parent, text="Theoretical Model", padding=6)
         box.pack(side=tk.BOTTOM, fill=tk.X, pady=(6, 0))
+
+        row_axes = ttk.Frame(box)
+        row_axes.pack(fill=tk.X, pady=(0, 4))
+
+        ttk.Label(row_axes, text="Target Y:").pack(side=tk.LEFT)
+        self.target_var = tk.StringVar(value="ln(I)")
+        target_cb = ttk.Combobox(
+            row_axes,
+            textvariable=self.target_var,
+            values=["ln(I)", "I", "U", "y"],
+            width=8,
+        )
+        target_cb.pack(side=tk.LEFT, padx=(4, 12))
+        target_cb.bind("<Return>", lambda e: self.apply_formula())
+
+        ttk.Label(row_axes, text="Arg X:").pack(side=tk.LEFT)
+        self.xvar_var = tk.StringVar(value="U")
+        xvar_cb = ttk.Combobox(
+            row_axes,
+            textvariable=self.xvar_var,
+            values=["U", "I", "x", "T"],
+            state="readonly",
+            width=6,
+        )
+        xvar_cb.pack(side=tk.LEFT, padx=(4, 0))
+        xvar_cb.bind("<<ComboboxSelected>>", lambda e: self.apply_formula())
 
         row_input = ttk.Frame(box)
         row_input.pack(fill=tk.X, pady=(0, 4))
@@ -288,7 +373,7 @@ class MainWindow:
             textvariable=self.preset_var,
             values=list(self.parser.presets.keys()),
             state="readonly",
-            width=16,
+            width=18,
         )
         self.preset_cb.pack(side=tk.LEFT, padx=(0, 6))
         self.preset_cb.bind("<<ComboboxSelected>>", self.on_preset_selected)
@@ -357,6 +442,15 @@ class MainWindow:
         preset_name = self.preset_var.get()
         if preset_name in self.parser.presets:
             self.formula_var.set(self.parser.presets[preset_name])
+            if preset_name.startswith("Generic y(x)"):
+                self.target_var.set("y")
+                self.xvar_var.set("x")
+            elif preset_name.startswith("Generic U(I)"):
+                self.target_var.set("U")
+                self.xvar_var.set("I")
+            else:
+                self.target_var.set("ln(I)")
+                self.xvar_var.set("U")
             self.apply_formula()
 
     def on_save_preset(self):
@@ -393,14 +487,16 @@ class MainWindow:
 
     def apply_formula(self, initial: bool = False):
         formula_str = self.formula_var.get()
+        target_expr = self.target_var.get()
+        x_var = self.xvar_var.get()
         try:
-            param_names = self.parser.compile(formula_str)
+            param_names = self.parser.compile(formula_str, target_expr=target_expr, x_var=x_var)
         except Exception as err:
             if not initial:
                 messagebox.showerror("Formula Error", f"Check syntax:\n{err}")
             return
 
-        self.preview_widget.render(self.parser.latex_str, formula_str)
+        self.preview_widget.render(self.parser.latex_str, f"{target_expr} = {formula_str}")
 
         for child in self.params_container.winfo_children():
             child.destroy()
@@ -456,9 +552,19 @@ class MainWindow:
 
         L = self._get_L_meters()
         p_dict = self._get_params_dict()
-        preds = [self.parser.evaluate(d.U, d.T, L, p_dict) for d in self.datasets]
+        xs_list = [self.parser.evaluate_x(d.U, d.I, d.T, L) for d in self.datasets]
+        ys_list = [self.parser.evaluate_y(d.U, d.I, d.T, L) for d in self.datasets]
+        preds = [self.parser.evaluate(d.U, d.I, d.T, L, p_dict) for d in self.datasets]
 
-        self.plot_canvas.plot_all(self.datasets, preds, title_latex=self.parser.latex_str)
+        self.plot_canvas.plot_all(
+            self.datasets,
+            xs_list,
+            ys_list,
+            preds,
+            title_latex=self.parser.latex_str,
+            xlabel=self.parser.x_var,
+            ylabel=self.parser.target_expr,
+        )
         self._update_metrics(p_dict, L)
 
     def on_param_changed(self):
@@ -474,7 +580,7 @@ class MainWindow:
         L = self._get_L_meters()
         try:
             p_dict = self._get_params_dict()
-            preds = [self.parser.evaluate(d.U, d.T, L, p_dict) for d in self.datasets]
+            preds = [self.parser.evaluate(d.U, d.I, d.T, L, p_dict) for d in self.datasets]
             self.plot_canvas.update_curves(preds)
             self._update_metrics(p_dict, L)
         except Exception:
